@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>HoneyTrap — Attacker Intelligence Dashboard</title>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;600;700&family=Syne:wght@400;700;800&display=swap" rel="stylesheet"/>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.socket.io/4.7.2/socket.io.min.js"></script>
+  <style>
+    :root {
+      --bg:      #04080c;
+      --s1:      #0a1018;
+      --s2:      #0f1822;
+      --border:  #152030;
+      --accent:  #ff4d6d;
+      --a2:      #ffbe0b;
+      --a3:      #00e5ff;
+      --a4:      #69ff9e;
+      --text:    #c0d4e8;
+      --dim:     #3a5870;
+      --mono:    'JetBrains Mono', monospace;
+      --sans:    'Syne', sans-serif;
+      --r:       10px;
+      --glow:    0 0 18px rgba(255,77,109,0.12);
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: var(--mono); min-height: 100vh; overflow-x: hidden; }
+    body::before {
+      content: ''; position: fixed; inset: 0; z-index: 0;
+      background-image: linear-gradient(rgba(255,77,109,0.015) 1px, transparent 1px),
+                        linear-gradient(90deg, rgba(255,77,109,0.015) 1px, transparent 1px);
+      background-size: 44px 44px; pointer-events: none;
+    }
+    .shell { position: relative; z-index: 1; max-width: 1440px; margin: 0 auto; padding: 0 24px 48px; }
+
+    /* HEADER */
+    header { display: flex; align-items: center; justify-content: space-between; padding: 18px 0 14px; border-bottom: 1px solid var(--border); margin-bottom: 22px; }
+    .logo { display: flex; align-items: center; gap: 12px; }
+    .logo-icon { width: 34px; height: 34px; border: 2px solid var(--accent); border-radius: 8px; display: flex; align-items: center; justify-content: center; animation: pulse 2.5s ease-in-out infinite; }
+    @keyframes pulse { 0%,100%{box-shadow:0 0 8px rgba(255,77,109,0.3)} 50%{box-shadow:0 0 24px rgba(255,77,109,0.6)} }
+    .logo-icon svg { fill: var(--accent); }
+    .logo-title { font-family: var(--sans); font-size: 1.35rem; font-weight: 800; color: #fff; }
+    .logo-title span { color: var(--accent); }
+    .header-right { display: flex; align-items: center; gap: 12px; }
+    .pill { display: flex; align-items: center; gap: 6px; background: var(--s1); border: 1px solid var(--border); border-radius: 999px; padding: 5px 13px; font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.08em; }
+    .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+    .dot.live { background: var(--accent); animation: blink 1s ease-in-out infinite; }
+    .dot.demo { background: var(--a2); animation: blink 1s ease-in-out infinite; }
+    @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0.2} }
+    .btn { font-family: var(--mono); font-size: 0.72rem; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; border: none; border-radius: 8px; padding: 8px 18px; cursor: pointer; transition: all 0.2s; }
+    .btn-live { background: var(--accent); color: #fff; }
+    .btn-live:hover { opacity: 0.85; transform: translateY(-1px); }
+    .btn-demo { background: rgba(255,190,11,0.15); color: var(--a2); border: 1px solid rgba(255,190,11,0.3); }
+    .btn-demo:hover { background: rgba(255,190,11,0.25); }
+    .btn-stop { background: var(--s2); color: var(--text); border: 1px solid var(--border); }
+    .btn-stop:hover { border-color: var(--accent); color: var(--accent); }
+    .btn-sm { font-size: 0.65rem; padding: 5px 12px; background: var(--s2); color: var(--dim); border: 1px solid var(--border); }
+    .btn-sm:hover { border-color: var(--a3); color: var(--a3); }
+
+    /* STAT CARDS */
+    .stat-grid { display: grid; grid-template-columns: repeat(6,1fr); gap: 14px; margin-bottom: 22px; }
+    @media(max-width:1100px){ .stat-grid { grid-template-columns: repeat(3,1fr); } }
+    @media(max-width:600px){ .stat-grid { grid-template-columns: repeat(2,1fr); } }
+    .stat { background: var(--s1); border: 1px solid var(--border); border-radius: var(--r); padding: 16px; transition: border-color 0.2s, transform 0.2s; }
+    .stat:hover { transform: translateY(-2px); }
+    .stat.c1:hover { border-color: var(--accent); }
+    .stat.c2:hover { border-color: var(--a2); }
+    .stat.c3:hover { border-color: var(--a3); }
+    .stat.c4:hover { border-color: var(--a4); }
+    .stat-lbl { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--dim); margin-bottom: 6px; }
+    .stat-val { font-family: var(--sans); font-size: 1.9rem; font-weight: 800; line-height: 1; }
+    .stat.c1 .stat-val { color: var(--accent); }
+    .stat.c2 .stat-val { color: var(--a2); }
+    .stat.c3 .stat-val { color: var(--a3); }
+    .stat.c4 .stat-val { color: var(--a4); }
+    .stat.c5 .stat-val { color: #c084fc; }
+    .stat.c6 .stat-val { color: #fb923c; }
+
+    /* PANELS */
+    .panel { background: var(--s1); border: 1px solid var(--border); border-radius: var(--r); overflow: hidden; }
+    .ph { display: flex; align-items: center; justify-content: space-between; padding: 12px 18px; border-bottom: 1px solid var(--border); }
+    .pt { font-size: 0.66rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.1em; color: var(--dim); }
+    .pb { padding: 16px 18px; }
+
+    /* GRID LAYOUTS */
+    .g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+    .g3 { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 18px; margin-bottom: 18px; }
+    @media(max-width:1000px) { .g2,.g3 { grid-template-columns: 1fr; } }
+
+    /* CHART */
+    .ch { position: relative; height: 200px; }
+    .ch.tall { height: 240px; }
+
+    /* LIVE FEED */
+    .feed { max-height: 340px; overflow-y: auto; }
+    .feed-row { display: flex; align-items: flex-start; gap: 10px; padding: 8px 18px; border-bottom: 1px solid rgba(21,32,48,0.6); font-size: 0.7rem; transition: background 0.12s; }
+    .feed-row:hover { background: var(--s2); }
+    .feed-row.ssh-row { border-left: 2px solid var(--a3); }
+    .feed-row.ftp-row { border-left: 2px solid var(--a2); }
+    .feed-row.http-row { border-left: 2px solid var(--accent); }
+    .svc-badge { font-size: 0.58rem; font-weight: 700; padding: 2px 6px; border-radius: 4px; flex-shrink: 0; margin-top: 1px; }
+    .svc-SSH  { background: rgba(0,229,255,0.12);  color: var(--a3); }
+    .svc-FTP  { background: rgba(255,190,11,0.12); color: var(--a2); }
+    .svc-HTTP { background: rgba(255,77,109,0.12); color: var(--accent); }
+    .feed-ip { color: var(--a3); width: 116px; flex-shrink: 0; cursor: pointer; text-decoration: underline; text-decoration-color: rgba(0,229,255,0.3); }
+    .feed-ip:hover { color: #fff; }
+    .feed-detail { flex: 1; color: var(--text); }
+    .feed-ts { font-size: 0.6rem; color: var(--dim); flex-shrink: 0; }
+    .cred { color: var(--a2); font-family: var(--mono); }
+
+    /* ATTACKER TABLE */
+    .tbl-wrap { overflow-x: auto; max-height: 300px; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.7rem; }
+    thead th { text-align: left; padding: 9px 14px; background: var(--s2); color: var(--dim); font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.08em; position: sticky; top: 0; z-index: 2; }
+    tbody tr { border-bottom: 1px solid rgba(21,32,48,0.5); transition: background 0.12s; }
+    tbody tr:hover { background: var(--s2); cursor: pointer; }
+    tbody td { padding: 7px 14px; }
+    .flag { font-size: 0.65rem; color: var(--dim); }
+
+    /* CRED BARS */
+    .cred-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid rgba(21,32,48,0.4); font-size: 0.7rem; }
+    .cred-row:last-child { border-bottom: none; }
+    .cred-label { width: 110px; flex-shrink: 0; font-family: var(--mono); color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .cred-bar-wrap { flex: 1; height: 5px; background: var(--s2); border-radius: 999px; }
+    .cred-bar { height: 100%; border-radius: 999px; transition: width 0.6s; }
+    .cred-bar.user { background: linear-gradient(90deg, var(--a3), #0097a7); }
+    .cred-bar.pass { background: linear-gradient(90deg, var(--a2), #e65100); }
+    .cred-cnt { font-size: 0.62rem; color: var(--dim); width: 32px; text-align: right; }
+
+    /* MODAL */
+    .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75); z-index: 100; align-items: center; justify-content: center; }
+    .modal-overlay.show { display: flex; }
+    .modal { background: var(--s1); border: 1px solid var(--border); border-radius: 14px; width: 680px; max-width: 96vw; max-height: 86vh; overflow-y: auto; }
+    .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+    .modal-title { font-family: var(--sans); font-size: 1.1rem; font-weight: 700; color: var(--accent); }
+    .modal-close { background: none; border: none; color: var(--dim); font-size: 1.4rem; cursor: pointer; line-height: 1; }
+    .modal-close:hover { color: #fff; }
+    .modal-body { padding: 20px; }
+    .profile-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 18px; }
+    .profile-item { background: var(--s2); border-radius: 8px; padding: 12px; }
+    .profile-lbl { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--dim); margin-bottom: 4px; }
+    .profile-val { font-size: 0.9rem; color: var(--text); }
+    .section-title { font-size: 0.65rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--dim); margin: 14px 0 8px; }
+    .attempt-pill { display: inline-block; background: var(--s2); border-radius: 6px; padding: 4px 10px; font-size: 0.65rem; margin: 3px; font-family: var(--mono); }
+
+    /* SCROLLBAR */
+    ::-webkit-scrollbar { width: 4px; height: 4px; }
+    ::-webkit-scrollbar-track { background: var(--s1); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+
+    /* DEMO BANNER */
+    .demo-banner { background: rgba(255,190,11,0.07); border: 1px solid rgba(255,190,11,0.25); border-radius: var(--r); padding: 9px 18px; font-size: 0.72rem; color: var(--a2); margin-bottom: 18px; text-align: center; }
+
+    /* START SCREEN */
+    .start-screen { display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 60vh; gap: 20px; text-align: center; }
+    .start-screen h2 { font-family: var(--sans); font-size: 1.8rem; font-weight: 800; color: #fff; }
+    .start-screen p { color: var(--dim); font-size: 0.85rem; max-width: 480px; line-height: 1.7; }
+    .start-btns { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }
+    .btn-big { font-size: 0.82rem; padding: 12px 28px; border-radius: 10px; }
+  </style>
+</head>
+<body>
+<div class="shell">
+
+  <header>
+    <div class="logo">
+      <div class="logo-icon">
+        <svg width="16" height="16" viewBox="0 0 24 24"><path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm0 18a8 8 0 110-16 8 8 0 010 16zm-1-5h2v2h-2v-2zm0-8h2v6h-2V7z"/></svg>
+      </div>
+      <div>
+        <div class="logo-title">Honey<span>Trap</span></div>
+      </div>
+    </div>
+    <div class="header-right">
+      <div class="pill"><div class="dot" id="statusDot"></div><span id="statusText">Idle</span></div>
+      <button class="btn btn-live" id="btnLive" onclick="startLive()">▶ Live Mode</button>
+      <button class="btn btn-demo" id="btnDemo" onclick="startDemo()">⚡ Demo Mode</button>
+      <button class="btn btn-stop" id="btnStop" style="display:none" onclick="stopTrap()">■ Stop</button>
+      <button class="btn btn-sm" onclick="clearData()">Clear</button>
+    </div>
+  </header>
+
+  <div id="demoBanner" class="demo-banner" style="display:none">
+    ⚡ Demo Mode active — simulating realistic attacks from random IPs worldwide. Switch to Live Mode to capture real traffic on your network.
+  </div>
+
+  <!-- START SCREEN -->
+  <div id="startScreen" class="start-screen">
+    <div style="font-size:3rem">🍯</div>
+    <h2>Deploy your honeypot</h2>
+    <p>HoneyTrap spins up fake SSH, FTP, and HTTP services that log every attacker interaction — credentials, commands, tools used, and origin country.</p>
+    <div class="start-btns">
+      <button class="btn btn-live btn-big" onclick="startLive()">▶ Live Mode<br/><span style="font-size:0.65rem;opacity:0.7">Capture real network traffic</span></button>
+      <button class="btn btn-demo btn-big" onclick="startDemo()">⚡ Demo Mode<br/><span style="font-size:0.65rem;opacity:0.7">Simulated attacks instantly</span></button>
+    </div>
+    <p style="font-size:0.72rem">Live Mode binds to ports 2222 (SSH), 2121 (FTP), 8080 (HTTP). No root required.</p>
+  </div>
+
+  <!-- MAIN DASHBOARD (hidden until started) -->
+  <div id="dashboard" style="display:none">
+
+    <!-- STAT CARDS -->
+    <div class="stat-grid">
+      <div class="stat c1"><div class="stat-lbl">Total attempts</div><div class="stat-val" id="sAttempts">0</div></div>
+      <div class="stat c2"><div class="stat-lbl">Unique attackers</div><div class="stat-val" id="sAttackers">0</div></div>
+      <div class="stat c3"><div class="stat-lbl">Active sessions</div><div class="stat-val" id="sSessions">0</div></div>
+      <div class="stat c4"><div class="stat-lbl">SSH hits</div><div class="stat-val" id="sSSH">0</div></div>
+      <div class="stat c5"><div class="stat-lbl">FTP hits</div><div class="stat-val" id="sFTP">0</div></div>
+      <div class="stat c6"><div class="stat-lbl">HTTP hits</div><div class="stat-val" id="sHTTP">0</div></div>
+    </div>
+
+    <!-- ROW 1: Timeline + Country -->
+    <div class="g2">
+      <div class="panel">
+        <div class="ph"><span class="pt">Attack timeline</span><span style="font-size:0.62rem;color:var(--dim)">last 2 hours</span></div>
+        <div class="pb"><div class="ch"><canvas id="chartTimeline"></canvas></div></div>
+      </div>
+      <div class="panel">
+        <div class="ph"><span class="pt">Top countries</span></div>
+        <div class="pb"><div class="ch"><canvas id="chartCountry"></canvas></div></div>
+      </div>
+    </div>
+
+    <!-- ROW 2: Live feed + Credentials -->
+    <div class="g3">
+      <div class="panel">
+        <div class="ph">
+          <span class="pt">Live attack feed</span>
+          <span id="feedCount" style="font-size:0.62rem;color:var(--accent)">0 events</span>
+        </div>
+        <div class="feed" id="liveFeed"></div>
+      </div>
+      <div class="panel">
+        <div class="ph"><span class="pt">Top usernames</span></div>
+        <div class="pb" id="topUsers" style="max-height:200px;overflow-y:auto;"></div>
+      </div>
+      <div class="panel">
+        <div class="ph"><span class="pt">Top passwords</span></div>
+        <div class="pb" id="topPasses" style="max-height:200px;overflow-y:auto;"></div>
+      </div>
+    </div>
+
+    <!-- ROW 3: Attacker profiles + HTTP paths -->
+    <div class="g2">
+      <div class="panel">
+        <div class="ph"><span class="pt">Attacker profiles</span><span style="font-size:0.62rem;color:var(--dim)">click for full profile</span></div>
+        <div class="tbl-wrap">
+          <table>
+            <thead><tr><th>IP</th><th>Country</th><th>Attempts</th><th>Services</th><th>Last seen</th></tr></thead>
+            <tbody id="attackerTbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="ph"><span class="pt">HTTP paths probed</span></div>
+        <div class="pb" id="httpPaths" style="max-height:260px;overflow-y:auto;"></div>
+      </div>
+    </div>
+
+  </div><!-- end #dashboard -->
+</div><!-- end .shell -->
+
+<!-- ATTACKER MODAL -->
+<div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
+  <div class="modal" onclick="event.stopPropagation()">
+    <div class="modal-head">
+      <div class="modal-title" id="modalTitle">Attacker Profile</div>
+      <button class="modal-close" onclick="closeModal()">×</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<script>
+Chart.defaults.color = '#3a5870';
+Chart.defaults.borderColor = '#152030';
+Chart.defaults.font.family = "'JetBrains Mono', monospace";
+Chart.defaults.font.size = 10;
+
+const socket = io();
+let feedTotal = 0;
+let running = false;
+
+// ── Charts ────────────────────────────────────────────────────────────────
+const timelineChart = new Chart(document.getElementById('chartTimeline'), {
+  type: 'line',
+  data: { labels: [], datasets: [{ label: 'Attempts', data: [], borderColor: '#ff4d6d', backgroundColor: 'rgba(255,77,109,0.08)', fill: true, tension: 0.4, pointRadius: 2, borderWidth: 2 }] },
+  options: { responsive: true, maintainAspectRatio: false, animation: { duration: 300 }, plugins: { legend: { display: false } }, scales: { x: { display: false }, y: { beginAtZero: true } } }
+});
+
+const countryChart = new Chart(document.getElementById('chartCountry'), {
+  type: 'bar',
+  data: { labels: [], datasets: [{ data: [], backgroundColor: 'rgba(0,229,255,0.2)', borderColor: '#00e5ff', borderWidth: 1, borderRadius: 3 }] },
+  options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, animation: { duration: 400 }, plugins: { legend: { display: false } }, scales: { x: { beginAtZero: true } } }
+});
+
+// ── Socket events ─────────────────────────────────────────────────────────
+socket.on('new_attempt', a => {
+  addFeedRow(a);
+  feedTotal++;
+  document.getElementById('feedCount').textContent = feedTotal + ' events';
+});
+
+socket.on('new_session', s => {
+  refreshStats();
+});
+
+// ── Feed row ──────────────────────────────────────────────────────────────
+function addFeedRow(a) {
+  const feed = document.getElementById('liveFeed');
+  const div  = document.createElement('div');
+  div.className = `feed-row ${a.service.toLowerCase()}-row`;
+  let detail = '';
+  if (a.username) detail = `<span class="cred">${esc(a.username)}</span> / <span class="cred">${esc(a.password)}</span>`;
+  else if (a.command) detail = `<span style="color:var(--a3)">${esc(a.command)}</span>`;
+  div.innerHTML = `
+    <span class="svc-badge svc-${a.service}">${a.service}</span>
+    <span class="feed-ip" onclick="showProfile('${a.ip}')">${a.ip}</span>
+    <span class="feed-detail">${detail || esc(a.payload||'')}</span>
+    <span class="feed-ts">${a.ts ? a.ts.split('T').pop() : '--'}</span>`;
+  feed.insertBefore(div, feed.firstChild);
+  if (feed.children.length > 120) feed.removeChild(feed.lastChild);
+}
+
+// ── Refresh functions ─────────────────────────────────────────────────────
+async function refreshStats() {
+  const s = await fetch('/api/stats').then(x=>x.json());
+  document.getElementById('sAttempts').textContent = fmt(s.total_attempts);
+  document.getElementById('sAttackers').textContent = fmt(s.unique_attackers);
+  document.getElementById('sSSH').textContent = fmt(s.ssh_hits);
+  document.getElementById('sFTP').textContent = fmt(s.ftp_hits);
+  document.getElementById('sHTTP').textContent = fmt(s.http_hits);
+  const st = await fetch('/api/status').then(x=>x.json());
+  document.getElementById('sSessions').textContent = fmt(st.active_sessions);
+}
+
+async function refreshTimeline() {
+  const data = await fetch('/api/timeline').then(x=>x.json());
+  timelineChart.data.labels = data.map(d=>d.minute);
+  timelineChart.data.datasets[0].data = data.map(d=>d.count);
+  timelineChart.update();
+}
+
+async function refreshCountry() {
+  const data = await fetch('/api/country_distribution').then(x=>x.json());
+  countryChart.data.labels = data.map(d=>d.country);
+  countryChart.data.datasets[0].data = data.map(d=>d.c);
+  countryChart.update();
+}
+
+async function refreshCredentials() {
+  const data = await fetch('/api/top_credentials').then(x=>x.json());
+  const maxU = data.users[0]?.c||1, maxP = data.passwords[0]?.c||1;
+  document.getElementById('topUsers').innerHTML = data.users.map(d=>`
+    <div class="cred-row">
+      <div class="cred-label">${esc(d.username)}</div>
+      <div class="cred-bar-wrap"><div class="cred-bar user" style="width:${Math.round(d.c/maxU*100)}%"></div></div>
+      <div class="cred-cnt">${d.c}</div>
+    </div>`).join('');
+  document.getElementById('topPasses').innerHTML = data.passwords.map(d=>`
+    <div class="cred-row">
+      <div class="cred-label">${esc(d.password)}</div>
+      <div class="cred-bar-wrap"><div class="cred-bar pass" style="width:${Math.round(d.c/maxP*100)}%"></div></div>
+      <div class="cred-cnt">${d.c}</div>
+    </div>`).join('');
+}
+
+async function refreshAttackers() {
+  const data = await fetch('/api/attackers?limit=30').then(x=>x.json());
+  document.getElementById('attackerTbody').innerHTML = data.map(a=>`
+    <tr onclick="showProfile('${a.ip}')">
+      <td style="color:var(--a3);font-family:var(--mono)">${a.ip}</td>
+      <td class="flag">${a.country}${a.city ? ' · '+a.city : ''}</td>
+      <td style="color:var(--accent)">${a.total_attempts}</td>
+      <td style="font-size:0.62rem;color:var(--dim)">${(a.services_hit||'').replace(/^,/,'')}</td>
+      <td style="color:var(--dim);font-size:0.62rem">${(a.last_seen||'').split('T').join(' ').substring(0,16)}</td>
+    </tr>`).join('');
+}
+
+async function refreshHTTPPaths() {
+  const data = await fetch('/api/http_paths').then(x=>x.json());
+  const max = data[0]?.c||1;
+  document.getElementById('httpPaths').innerHTML = data.map(d=>`
+    <div class="cred-row">
+      <div class="cred-label" style="width:160px;color:var(--accent)">${esc(d.command)}</div>
+      <div class="cred-bar-wrap"><div class="cred-bar pass" style="width:${Math.round(d.c/max*100)}%"></div></div>
+      <div class="cred-cnt">${d.c}</div>
+    </div>`).join('') || '<p style="font-size:0.72rem;color:var(--dim)">No HTTP probes yet</p>';
+}
+
+async function refreshFeed() {
+  const data = await fetch('/api/recent_attempts?limit=60').then(x=>x.json());
+  const feed = document.getElementById('liveFeed');
+  feed.innerHTML = '';
+  feedTotal = data.length;
+  document.getElementById('feedCount').textContent = feedTotal + ' events';
+  data.forEach(a => addFeedRow({
+    ts: a.timestamp, ip: a.ip, service: a.service,
+    username: a.username, password: a.password,
+    command: a.command, payload: a.payload
+  }));
+}
+
+// ── Attacker profile modal ────────────────────────────────────────────────
+async function showProfile(ip) {
+  const data = await fetch(`/api/attacker/${ip}`).then(x=>x.json());
+  if (data.error) return;
+  const p = data.profile;
+  document.getElementById('modalTitle').textContent = `Attacker: ${ip}`;
+  document.getElementById('modalBody').innerHTML = `
+    <div class="profile-grid">
+      <div class="profile-item"><div class="profile-lbl">Country</div><div class="profile-val">${p.country}${p.city ? ' · '+p.city : ''}</div></div>
+      <div class="profile-item"><div class="profile-lbl">Total attempts</div><div class="profile-val" style="color:var(--accent)">${p.total_attempts}</div></div>
+      <div class="profile-item"><div class="profile-lbl">Sessions</div><div class="profile-val">${p.total_sessions}</div></div>
+      <div class="profile-item"><div class="profile-lbl">Services hit</div><div class="profile-val">${(p.services_hit||'').replace(/^,/,'')}</div></div>
+      <div class="profile-item"><div class="profile-lbl">First seen</div><div class="profile-val" style="font-size:0.8rem">${(p.first_seen||'').split('T').join(' ')}</div></div>
+      <div class="profile-item"><div class="profile-lbl">Last seen</div><div class="profile-val" style="font-size:0.8rem">${(p.last_seen||'').split('T').join(' ')}</div></div>
+      ${data.top_user ? `<div class="profile-item"><div class="profile-lbl">Top username tried</div><div class="profile-val" style="color:var(--a3);font-family:var(--mono)">${esc(data.top_user.username)}</div></div>` : ''}
+      ${data.top_pass ? `<div class="profile-item"><div class="profile-lbl">Top password tried</div><div class="profile-val" style="color:var(--a2);font-family:var(--mono)">${esc(data.top_pass.password)}</div></div>` : ''}
+    </div>
+    <div class="section-title">Recent attempts</div>
+    <div style="max-height:200px;overflow-y:auto;">
+      ${data.attempts.slice(0,40).map(a=>`
+        <div style="display:flex;gap:8px;padding:5px 0;border-bottom:1px solid rgba(21,32,48,0.5);font-size:0.68rem;">
+          <span class="svc-badge svc-${a.service}">${a.service}</span>
+          ${a.username ? `<span class="cred">${esc(a.username)} / ${esc(a.password)}</span>` : ''}
+          ${a.command ? `<span style="color:var(--a3)">${esc(a.command)}</span>` : ''}
+          <span style="margin-left:auto;color:var(--dim)">${(a.timestamp||'').split('T').pop()}</span>
+        </div>`).join('')}
+    </div>`;
+  document.getElementById('modalOverlay').classList.add('show');
+}
+
+function closeModal(e) {
+  if (!e || e.target === document.getElementById('modalOverlay')) {
+    document.getElementById('modalOverlay').classList.remove('show');
+  }
+}
+
+// ── Control ───────────────────────────────────────────────────────────────
+async function startLive() {
+  await fetch('/api/trap/start', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({demo:false}) });
+  setRunning(true, false);
+}
+async function startDemo() {
+  await fetch('/api/trap/start', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({demo:true}) });
+  setRunning(true, true);
+}
+async function stopTrap() {
+  await fetch('/api/trap/stop', { method:'POST' });
+  setRunning(false, false);
+}
+async function clearData() {
+  if (!confirm('Clear all captured data?')) return;
+  await fetch('/api/clear', { method:'POST' });
+  document.getElementById('liveFeed').innerHTML = '';
+  feedTotal = 0;
+  document.getElementById('feedCount').textContent = '0 events';
+  refreshStats();
+}
+
+function setRunning(on, demo) {
+  running = on;
+  document.getElementById('startScreen').style.display = on ? 'none' : 'flex';
+  document.getElementById('dashboard').style.display   = on ? 'block' : 'none';
+  document.getElementById('btnLive').style.display  = on ? 'none' : '';
+  document.getElementById('btnDemo').style.display  = on ? 'none' : '';
+  document.getElementById('btnStop').style.display  = on ? '' : 'none';
+  document.getElementById('demoBanner').style.display = (on && demo) ? 'block' : 'none';
+  const dot = document.getElementById('statusDot');
+  dot.className = on ? (demo ? 'dot demo' : 'dot live') : 'dot';
+  document.getElementById('statusText').textContent = on ? (demo ? 'Demo' : 'Live') : 'Idle';
+}
+
+// ── Helpers ───────────────────────────────────────────────────────────────
+function fmt(n) { return n >= 1000 ? (n/1000).toFixed(1)+'k' : String(n||0); }
+function esc(s) { return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+// ── Init ──────────────────────────────────────────────────────────────────
+(async function init() {
+  const s = await fetch('/api/status').then(x=>x.json());
+  if (s.active) {
+    setRunning(true, s.demo);
+    await Promise.all([refreshStats(), refreshTimeline(), refreshCountry(), refreshCredentials(), refreshAttackers(), refreshHTTPPaths(), refreshFeed()]);
+  }
+})();
+
+setInterval(async () => {
+  if (!running) return;
+  await Promise.all([refreshStats(), refreshTimeline(), refreshCountry(), refreshCredentials(), refreshAttackers(), refreshHTTPPaths()]);
+}, 5000);
+</script>
+</body>
+</html>
